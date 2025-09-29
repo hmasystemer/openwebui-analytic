@@ -42,7 +42,21 @@ if (!setupMode) {
       connectionString: DATABASE_URL,
     })
   } else if (DATABASE_URL.startsWith('sqlite://')) {
-    const dbPath = DATABASE_URL.replace('sqlite:///', '').replace('sqlite://', '')
+    // Robustly parse sqlite URLs using WHATWG URL
+    // Examples:
+    // - sqlite:///absolute/path.db => pathname: /absolute/path.db
+    // - sqlite://relative/path.db => pathname: /relative/path.db (we will resolve it)
+    const urlObj = new URL(DATABASE_URL)
+    let dbPath = urlObj.pathname
+    // On Windows, URL.pathname for absolute paths starts with '/', strip it
+    if (process.platform === 'win32' && /^\/[A-Za-z]:/.test(dbPath)) {
+      dbPath = dbPath.substring(1)
+    }
+    // If not absolute (e.g., sqlite://relative/path), resolve relative to CWD
+    if (!path.isAbsolute(dbPath)) {
+      dbPath = path.resolve(dbPath)
+    }
+    console.log(`Attempting to open SQLite database at: ${dbPath}`)
     db = new Database(dbPath, { readonly: true })
   } else {
     throw new Error('Unsupported database URL. Only SQLite and PostgreSQL are supported.')

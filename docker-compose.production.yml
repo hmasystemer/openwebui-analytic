@@ -1,0 +1,76 @@
+version: '3.8'
+
+services:
+  # Open WebUI Service
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open-webui
+    ports:
+      - "3000:8080"
+    environment:
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:-secure-random-key-change-this}
+    volumes:
+      - ./openwebui-data:/app/backend/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    # Add health check to prevent analytics from starting too early
+    healthcheck:
+      test: ["CMD", "test", "-f", "/app/backend/data/webui.db"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  # Analytics Service - Cross-platform Build
+  webui-analytics:
+    build:
+      context: .
+      dockerfile: Dockerfile.windows  # This works on both Windows and Linux
+    container_name: webui-analytics
+    ports:
+      - "3001:3001"  # API access
+      - "5173:5173"  # UI access
+    environment:
+      # Explicitly set database path to prevent "Internal Server Error"
+      - DATABASE_URL=sqlite:///app/backend/data/webui.db
+      - NODE_ENV=development
+      # Add startup delay to prevent timing issues
+      - STARTUP_DELAY=${STARTUP_DELAY:-45}
+    volumes:
+      # Mount database directory as read-only
+      - ./openwebui-data:/app/backend/data:ro
+      - ./openwebui-data:/data:ro
+    depends_on:
+      open-webui:
+        condition: service_healthy  # Wait for Open WebUI to be fully ready
+    restart: unless-stopped
+    # Add health check for the analytics service
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/api/stats/overview"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 180s
+    # Enhanced startup command to prevent Internal Server Error
+    command: >
+      sh -c "
+        echo '=== Open WebUI Analytics Starting ===' &&
+        echo 'Waiting for system initialization...' &&
+        sleep $${STARTUP_DELAY:-45} &&
+        echo 'Checking database accessibility...' &&
+        while [ ! -f /app/backend/data/webui.db ]; do
+          echo 'Waiting for database file...'
+          sleep 10
+        done &&
+        echo 'Database found. Testing read permissions...' &&
+        test -r /app/backend/data/webui.db &&
+        echo 'Starting analytics services...' &&
+        npm run dev
+      "
+
+# Optional: Add network for better service isolation
+networks:
+  default:
+    name: openwebui-analytics

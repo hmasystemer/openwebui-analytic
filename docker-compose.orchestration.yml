@@ -1,0 +1,173 @@
+version: '3.8'
+
+services:
+  # Open WebUI Service
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open-webui
+    ports:
+      - "3000:8080"
+    environment:
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:-secure-secret-key-change-this}
+    volumes:
+      # Pure Docker volume (no bind mount)
+      - openwebui_data:/app/backend/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "test", "-f", "/app/backend/data/webui.db"]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 300s
+
+  # Analytics Service with enhanced volume monitoring
+  webui-analytics:
+    build:
+      context: .
+      dockerfile: Dockerfile.windows
+    container_name: webui-analytics
+    ports:
+      - "3001:3001"  # API access
+      - "5173:5173"  # UI access
+    environment:
+      # Explicit database configuration
+      - DATABASE_URL=sqlite:///app/backend/data/webui.db
+      - NODE_ENV=development
+      - STARTUP_DELAY=${STARTUP_DELAY:-90}
+      # Volume debugging
+      - DEBUG_VOLUME=true
+    volumes:
+      # Same pure Docker volume (read-only for safety)
+      - openwebui_data:/app/backend/data:ro
+      - openwebui_data:/data:ro
+    depends_on:
+      open-webui:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/api/stats/overview"]
+      interval: 45s
+      timeout: 20s
+      retries: 8
+      start_period: 400s
+    # Comprehensive startup script with volume diagnostics
+    command: >
+      sh -c "
+        echo '=== Open WebUI Analytics - Pure Docker Volume Mode ===' &&
+        echo 'Container: webui-analytics' &&
+        echo 'Timestamp: $(date)' &&
+        echo '' &&
+        
+        echo '=== Volume Diagnostic Phase ===' &&
+        echo 'Mount points:' &&
+        mount | grep '/app/backend/data' || echo 'No /app/backend/data mount found' &&
+        mount | grep '/data' || echo 'No /data mount found' &&
+        echo '' &&
+        
+        echo 'Volume permissions:' &&
+        ls -la /app/backend/ 2>/dev/null || echo '/app/backend not accessible' &&
+        ls -la /data/ 2>/dev/null || echo '/data not accessible' &&
+        echo '' &&
+        
+        echo '=== Waiting for Open WebUI initialization ===' &&
+        echo 'Initial delay: $${STARTUP_DELAY:-90} seconds' &&
+        sleep $${STARTUP_DELAY:-90} &&
+        echo '' &&
+        
+        echo '=== Database File Detection ===' &&
+        max_wait=600 &&
+        wait_interval=15 &&
+        elapsed=0 &&
+        
+        while [ ! -f /app/backend/data/webui.db ] && [ \$$elapsed -lt \$$max_wait ]; do
+          echo \"[Attempt \$$((elapsed/wait_interval + 1))] Waiting for webui.db...\" &&
+          echo \"  Elapsed: \$$elapsed/\$$max_wait seconds\" &&
+          echo \"  Volume contents:\" &&
+          ls -la /app/backend/data/ 2>/dev/null | head -10 || echo '  Volume not accessible or empty' &&
+          echo \"  Checking alternative path:\" &&
+          ls -la /data/ 2>/dev/null | head -5 || echo '  Alternative path not accessible' &&
+          echo '' &&
+          sleep \$$wait_interval &&
+          elapsed=\$$((elapsed + wait_interval))
+        done &&
+        
+        if [ -f /app/backend/data/webui.db ]; then
+          echo '=== Database Found - Validation Phase ===' &&
+          echo 'Database file details:' &&
+          ls -la /app/backend/data/webui.db &&
+          echo '' &&
+          
+          echo 'File size and type:' &&
+          file /app/backend/data/webui.db 2>/dev/null || echo 'Could not determine file type' &&
+          du -h /app/backend/data/webui.db 2>/dev/null || echo 'Could not determine file size' &&
+          echo '' &&
+          
+          echo 'Testing read permissions:' &&
+          if test -r /app/backend/data/webui.db; then
+            echo '✅ Database file is readable' &&
+            echo '' &&
+            
+            echo '=== Starting Analytics Services ===' &&
+            echo 'Database URL: \$$DATABASE_URL' &&
+            echo 'Node Environment: \$$NODE_ENV' &&
+            echo 'Starting npm dev server...' &&
+            echo '' &&
+            exec npm run dev
+          else
+            echo '❌ Database file is not readable' &&
+            echo 'Permission details:' &&
+            ls -la /app/backend/data/webui.db &&
+            exit 1
+          fi
+        else
+          echo '=== ERROR: Database Not Found ===' &&
+          echo 'Timeout reached after \$$max_wait seconds' &&
+          echo 'Final volume state:' &&
+          echo '  /app/backend/data contents:' &&
+          ls -la /app/backend/data/ 2>/dev/null || echo '  Directory not accessible' &&
+          echo '  /data contents:' &&
+          ls -la /data/ 2>/dev/null || echo '  Directory not accessible' &&
+          echo '' &&
+          echo 'Volume mount verification:' &&
+          mount | grep -E '(app/backend/data|/data)' || echo 'No volume mounts found' &&
+          echo '' &&
+          echo 'This usually indicates:' &&
+          echo '1. Open WebUI is not fully initialized' &&
+          echo '2. Volume synchronization issues' &&
+          echo '3. Container startup order problems' &&
+          echo '' &&
+          echo 'Check Open WebUI container logs:' &&
+          echo 'docker logs open-webui' &&
+          exit 1
+        fi
+      "
+
+  # Database initialization helper (runs once to ensure volume is set up)
+  db-init:
+    image: alpine:latest
+    container_name: db-init
+    volumes:
+      - openwebui_data:/init
+    command: >
+      sh -c "
+        echo '=== Database Volume Initialization ===' &&
+        echo 'Ensuring volume directory structure...' &&
+        mkdir -p /init/cache /init/uploads /init/vector_db &&
+        chmod 755 /init /init/cache /init/uploads /init/vector_db &&
+        echo 'Volume initialized successfully' &&
+        ls -la /init/
+      "
+    profiles: ["init"]  # Only run when explicitly requested
+
+volumes:
+  # Pure Docker managed volume
+  openwebui_data:
+    driver: local
+    # No bind mount - pure Docker volume for orchestration
+
+networks:
+  default:
+    name: openwebui-orchestration

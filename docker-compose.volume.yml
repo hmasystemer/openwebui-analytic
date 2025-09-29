@@ -1,0 +1,123 @@
+version: '3.8'
+
+services:
+  # Open WebUI Service
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open-webui
+    ports:
+      - "3000:8080"
+    environment:
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:-secure-secret-key-change-this}
+    volumes:
+      # Use named Docker volume instead of bind mount
+      - openwebui_data:/app/backend/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "test", "-f", "/app/backend/data/webui.db"]
+      interval: 30s
+      timeout: 10s
+      retries: 15
+      start_period: 180s
+
+  # Analytics Service - Volume-based
+  webui-analytics:
+    build:
+      context: .
+      dockerfile: Dockerfile.windows
+    container_name: webui-analytics
+    ports:
+      - "3001:3001"  # API access
+      - "5173:5173"  # UI access
+    environment:
+      # Explicit database configuration to prevent setup mode
+      - DATABASE_URL=sqlite:///app/backend/data/webui.db
+      - NODE_ENV=development
+      # Startup delay for volume synchronization
+      - STARTUP_DELAY=${STARTUP_DELAY:-60}
+    volumes:
+      # Mount the same Docker volume as Open WebUI (read-only)
+      - openwebui_data:/app/backend/data:ro
+      # Additional compatibility mount
+      - openwebui_data:/data:ro
+    depends_on:
+      open-webui:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/api/stats/overview"]
+      interval: 30s
+      timeout: 15s
+      retries: 10
+      start_period: 240s
+    # Enhanced startup command with volume monitoring
+    command: >
+      sh -c "
+        echo '=== Open WebUI Analytics with Docker Volumes ===' &&
+        echo 'Waiting for Open WebUI volume synchronization...' &&
+        sleep $${STARTUP_DELAY:-60} &&
+        echo 'Checking volume mount points...' &&
+        echo 'Volume /app/backend/data:' && ls -la /app/backend/data/ 2>/dev/null || echo 'Not mounted' &&
+        echo 'Volume /data:' && ls -la /data/ 2>/dev/null || echo 'Not mounted' &&
+        echo 'Waiting for database file in volume...' &&
+        timeout=300 &&
+        while [ ! -f /app/backend/data/webui.db ] && [ $$timeout -gt 0 ]; do
+          echo \"Waiting for webui.db... ($$timeout seconds remaining)\"
+          sleep 10
+          timeout=$$((timeout - 10))
+        done &&
+        if [ -f /app/backend/data/webui.db ]; then
+          echo 'Database file found in volume:' &&
+          ls -la /app/backend/data/webui.db &&
+          echo 'Testing database read permissions...' &&
+          test -r /app/backend/data/webui.db &&
+          echo 'Database is accessible, starting analytics services...' &&
+          npm run dev
+        else
+          echo 'ERROR: Database file not found in volume after timeout!' &&
+          echo 'Available files in /app/backend/data/:' &&
+          ls -la /app/backend/data/ 2>/dev/null || echo 'Directory not accessible' &&
+          exit 1
+        fi
+      "
+
+  # Volume monitoring service for debugging
+  volume-monitor:
+    image: alpine:latest
+    container_name: volume-monitor
+    volumes:
+      - openwebui_data:/monitor:ro
+    command: >
+      sh -c "
+        echo '=== Docker Volume Monitor ===' &&
+        while true; do
+          echo '[$(date)] Volume contents:' &&
+          ls -la /monitor/ 2>/dev/null || echo 'Volume not accessible' &&
+          if [ -f /monitor/webui.db ]; then
+            echo '[$(date)] Database file size: $(du -h /monitor/webui.db | cut -f1)' &&
+            echo '[$(date)] Database permissions: $(ls -la /monitor/webui.db | awk '{print \$1, \$3, \$4}')'
+          else
+            echo '[$(date)] Database file not found in volume'
+          fi
+          sleep 30
+        done
+      "
+    profiles: ["monitor"]  # Only start when explicitly requested
+    restart: unless-stopped
+
+volumes:
+  # Named Docker volume for data persistence
+  openwebui_data:
+    driver: local
+    # Optional: specify driver options for better performance
+    driver_opts:
+      type: none
+      o: bind
+      device: ${VOLUME_PATH:-./openwebui-data}
+
+networks:
+  default:
+    name: openwebui-volume-network

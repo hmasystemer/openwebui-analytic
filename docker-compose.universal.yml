@@ -1,0 +1,85 @@
+version: '3.8'
+
+services:
+  # Open WebUI Service
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open-webui
+    ports:
+      - "3000:8080"
+    environment:
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:-secure-random-key-change-this}
+    volumes:
+      # Use host directory binding for easier database access
+      - ./openwebui-data:/app/backend/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "test", "-f", "/app/backend/data/webui.db"]
+      interval: 30s
+      timeout: 10s
+      retries: 15
+      start_period: 180s
+
+  # Analytics Service - Universal Build
+  webui-analytics:
+    build:
+      context: .
+      dockerfile: Dockerfile.universal
+    container_name: webui-analytics
+    ports:
+      - "3001:3001"  # API access
+      - "5173:5173"  # UI access
+    environment:
+      # Database configuration
+      - DATABASE_URL=sqlite:///app/backend/data/webui.db
+      - NODE_ENV=development
+      # Additional environment variables
+      - TZ=UTC
+      - DEBIAN_FRONTEND=noninteractive
+      # Startup delay to prevent database connection issues
+      - STARTUP_DELAY=60
+    volumes:
+      # Mount the same host directory as Open WebUI (read-only)
+      - ./openwebui-data:/app/backend/data:ro
+      # Additional mount for compatibility
+      - ./openwebui-data:/data:ro
+    depends_on:
+      open-webui:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3001/api/stats/overview"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 240s
+    # Improved startup command with error handling
+    command: >
+      sh -c "
+        echo '=== Open WebUI Analytics Starting ===' &&
+        echo 'Waiting for database initialization...' &&
+        sleep $${STARTUP_DELAY:-60} &&
+        echo 'Checking system information...' &&
+        node --version &&
+        npm --version &&
+        echo 'Checking database accessibility...' &&
+        while [ ! -f /app/backend/data/webui.db ]; do
+          echo 'Waiting for database file to be created...'
+          sleep 10
+        done &&
+        echo 'Database file found:' &&
+        ls -la /app/backend/data/webui.db &&
+        echo 'Testing database read permissions...' &&
+        test -r /app/backend/data/webui.db &&
+        echo 'Database is readable' &&
+        echo 'Starting analytics services...' &&
+        exec npm run dev
+      "
+
+volumes:
+  # Ensure data directory exists
+  openwebui-data:
+    driver: local

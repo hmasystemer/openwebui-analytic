@@ -1,0 +1,24 @@
+# Windows-compatible Dockerfile for Open WebUI Analytics
+FROM node:18
+
+# Set working directory
+WORKDIR /app
+
+# Copy package files
+COPY package*.json ./
+
+# Install all dependencies (including dev dependencies)
+RUN npm ci
+
+# Copy source code
+COPY . .
+
+# Create necessary directories
+RUN mkdir -p /app/backend/data && \
+    mkdir -p /data
+
+# Expose ports
+EXPOSE 3001 5173
+
+# Development command (runs both frontend and backend)
+CMD ["npm", "run", "dev"]

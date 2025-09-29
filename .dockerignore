@@ -67,3 +67,6 @@ pids
 # Temporary folders
 tmp/
 temp/
+
+# Exclude Docker volume bind path to avoid huge build context and errors
+openwebui-data/

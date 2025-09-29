@@ -1,0 +1,51 @@
+# Universal Dockerfile for Open WebUI Analytics (Linux/Windows compatible)
+FROM node:18
+
+# Install system dependencies (try both apt and apk for universal compatibility)
+RUN if [ -f /etc/debian_version ]; then \
+        apt-get update && apt-get install -y \
+        build-essential \
+        sqlite3 \
+        curl \
+        wget \
+        && rm -rf /var/lib/apt/lists/* ; \
+    elif [ -f /etc/alpine-release ]; then \
+        apk add --no-cache \
+        python3 \
+        make \
+        g++ \
+        sqlite \
+        curl \
+        wget ; \
+    fi
+
+# Set working directory
+WORKDIR /app
+
+# Copy package files
+COPY package*.json ./
+
+# Install all dependencies (including dev dependencies)
+RUN npm ci
+
+# Copy source code
+COPY . .
+
+# Create necessary directories with proper permissions
+RUN mkdir -p /app/backend/data && \
+    mkdir -p /data && \
+    chmod -R 755 /app
+
+# Expose ports
+EXPOSE 3001 5173
+
+# Add health check script
+RUN echo '#!/bin/sh\nwget --no-verbose --tries=1 --spider http://localhost:3001/api/stats/overview || wget --no-verbose --tries=1 --spider http://localhost:3001/setup || exit 1' > /health-check.sh && \
+    chmod +x /health-check.sh
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD ["/health-check.sh"]
+
+# Default command (can be overridden by docker-compose)
+CMD ["npm", "run", "dev"]
