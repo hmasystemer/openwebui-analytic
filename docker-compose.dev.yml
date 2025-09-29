@@ -1,0 +1,42 @@
+version: '3.8'
+
+services:
+  # Open WebUI Service
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open-webui-dev
+    ports:
+      - "3000:8080"
+    environment:
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:-dev-secret-key}
+    volumes:
+      - ./openwebui-data:/app/backend/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  # Analytics Service - Development Build
+  webui-analytics:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: webui-analytics-dev
+    ports:
+      - "3001:3001"  # API access
+      - "5173:5173"  # UI access
+    environment:
+      - NODE_ENV=development
+      # Start in setup mode for easier configuration
+    volumes:
+      # Mount source code for development (hot reload)
+      - ./src:/app/src
+      - ./server.js:/app/server.js
+      - ./vite.config.js:/app/vite.config.js
+      - ./package.json:/app/package.json
+      # Mount database directory
+      - ./openwebui-data:/app/backend/data:ro
+      - ./openwebui-data:/data:ro
+    depends_on:
+      - open-webui
+    restart: unless-stopped

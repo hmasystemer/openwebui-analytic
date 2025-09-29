@@ -1,0 +1,66 @@
+version: '3.8'
+
+services:
+  # Open WebUI Service
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open-webui
+    ports:
+      - "3000:8080"
+    environment:
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:-secure-random-key-change-this}
+    volumes:
+      # Use host directory binding for easier database access
+      - ./openwebui-data:/app/backend/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "test", "-f", "/app/backend/data/webui.db"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  # Analytics Service - Built from Source
+  webui-analytics:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    container_name: webui-analytics
+    ports:
+      - "3001:3001"  # API access
+      - "5173:5173"  # UI access
+    environment:
+      # Database configuration
+      - DATABASE_URL=sqlite:///app/backend/data/webui.db
+      - NODE_ENV=development
+      # Additional environment variables
+      - TZ=UTC
+      - DEBIAN_FRONTEND=noninteractive
+    volumes:
+      # Mount the same host directory as Open WebUI (read-only)
+      - ./openwebui-data:/app/backend/data:ro
+      # Additional mount for compatibility
+      - ./openwebui-data:/data:ro
+    depends_on:
+      open-webui:
+        condition: service_healthy
+    restart: unless-stopped
+    # Override command to add debugging and ensure proper startup
+    command: >
+      sh -c "
+        echo '=== Open WebUI Analytics Starting ===' &&
+        echo 'Node.js version:' && node --version &&
+        echo 'NPM version:' && npm --version &&
+        echo 'Checking database access...' &&
+        ls -la /app/backend/data/ 2>/dev/null || echo 'Backend data directory not found' &&
+        ls -la /data/ 2>/dev/null || echo 'Data directory not found' &&
+        echo 'Starting analytics application...' &&
+        npm run dev
+      "
+
+# Create the data directory first
+# Run: mkdir -p ./openwebui-data before starting
