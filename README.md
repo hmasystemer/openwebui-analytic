@@ -45,8 +45,8 @@ A comprehensive analytics dashboard for [Open WebUI](https://github.com/open-web
 
 ### 1. Clone the Repository
 ```bash
-git clone https://github.com/your-username/open-webui-analytics.git
-cd open-webui-analytics
+git clone https://github.com/hmasystemer/openwebui-analytic.git
+cd openwebui-analytic
 ```
 
 ### 2. Install Dependencies
@@ -71,6 +71,56 @@ If no database is configured, the application will automatically launch in setup
 - **Select from common paths**
 - **Enter a custom database path**
 - **Configure PostgreSQL connection**
+
+## 🐳 Docker Deployment (Recommended)
+
+This repository includes comprehensive Docker support for easy deployment:
+
+### Quick Docker Start
+```bash
+# Clone and build
+git clone https://github.com/hmasystemer/openwebui-analytic.git
+cd openwebui-analytic
+
+# Automated setup
+chmod +x build-and-deploy.sh
+./build-and-deploy.sh
+```
+
+### Manual Docker Build
+```bash
+# Build and start services
+docker-compose up -d --build
+
+# View logs
+docker-compose logs -f
+```
+
+### Docker Build Options
+
+#### Production Build (`docker-compose.yml`)
+- Multi-stage build with optimized image
+- Non-root user for security
+- Built frontend assets
+- Smaller image size
+
+#### Development Build (`docker-compose.dev.yml`)
+- Hot reload support
+- Source code mounting
+- All dev dependencies
+- Easier debugging
+
+```bash
+# Development mode
+docker-compose -f docker-compose.dev.yml up -d --build
+```
+
+### Docker Features
+- **Build from Source**: No pre-built images required
+- **Database Volume Mounting**: Proper read-only access to Open WebUI database
+- **Health Checks**: Built-in container health monitoring
+- **Security**: Non-root user, proper permissions
+- **Documentation**: Comprehensive [BUILD.md](BUILD.md) guide
 
 ## 🔧 Configuration Options
 
